@@ -35,7 +35,8 @@ def knowledge_tool_schema():
     return FunctionSchema(
         name=SEARCH_KNOWLEDGE,
         description=(
-            "Tìm câu trả lời trong tài liệu nội bộ. Gọi tool này cho mọi câu hỏi kiến thức "
+            "Tìm câu trả lời trong tài liệu nội bộ, nguồn thông tin duy nhất của agent. "
+            "Gọi tool này cho mọi câu hỏi cần thông tin (kể cả ngày giờ, giá cả, thời tiết) "
             "trước khi trả lời."
         ),
         properties={

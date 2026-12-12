@@ -91,3 +91,12 @@ def test_system_prompt_enforces_voice_and_grounding(base_env):
     assert "Mai" in prompt
     assert SEARCH_KNOWLEDGE in prompt
     assert "markdown" in prompt
+
+
+def test_system_prompt_forbids_own_knowledge(base_env):
+    # Lỗi CP1: LLM tự trả lời "hôm nay là ngày..." mà không gọi tool.
+    prompt = build_system_prompt(load_config(base_env))
+    assert "KHÔNG dùng kiến thức riêng" in prompt
+    assert "ngày giờ" in prompt
+    assert "found=false" in prompt
+    assert "xã giao" in prompt
