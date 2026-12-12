@@ -16,22 +16,45 @@ Mic ─► WebRTC ─► VAD ─► STT ─► LLM ◄──► search_knowledge
 Loa ◄── WebRTC ◄──────── TTS ◄──┘
 ```
 
-TODO: domain đã chọn, người dùng mục tiêu, phạm vi câu hỏi agent được trả lời.
+Transport là SmallWebRTC (P2P, trình duyệt tại `localhost:7860/client`). Silero VAD phát hiện lúc
+người dùng ngừng nói, mô hình Smart Turn v3 (chạy local) quyết định lượt đã xong chưa. Đoạn âm thanh
+được gửi sang STT, câu chữ vào LLM. LLM gọi tool `search_knowledge` (tìm từ khoá trong
+`knowledge/faq.md`), rồi trả lời và TTS đọc lại. Mỗi lượt user/assistant được ghi vào
+`logs/transcript-<session>.jsonl` (`src/voice_agent/transcript.py`), kèm cờ `interrupted`.
+
+**Domain:** câu hỏi thường gặp về Ví MoMo, lấy từ trung tâm trợ giúp công khai
+(momo.vn/hoi-dap và trang liên hệ). **Người dùng mục tiêu:** người đang dùng hoặc mới dùng ví MoMo,
+hỏi nhanh bằng giọng nói. **Phạm vi:** phí và hạn mức, tài khoản (đăng nhập, đổi số, khoá, huỷ),
+xác thực và OTP, liên kết ngân hàng, nạp tiền, bảo mật và lừa đảo, mất điện thoại, giao dịch lạ,
+vé xem phim, tổng đài, voucher. Ngoài phạm vi (giá vàng, thời tiết, lãi suất vay, ngày giờ, so sánh
+với ví khác…) thì từ chối. Agent là bài lab, không phải kênh hỗ trợ chính thức của MoMo.
 
 ## 2. Thành phần và cấu hình chốt
 
 | Thành phần | Provider / model | Tham số chính | Lý do chọn |
 | --- | --- | --- | --- |
-| STT | TODO | TODO | TODO |
-| LLM | TODO | TODO | TODO |
-| TTS | TODO | TODO | TODO |
-| VAD / turn-taking | TODO | TODO | TODO |
-| Knowledge base | TODO (số mục, nguồn) | `KB_TOP_K`, `KB_MIN_SCORE` | TODO |
+| STT | OpenAI `gpt-4o-transcribe` | `AGENT_LANGUAGE=vi` | Cấu hình 3 cho thấy `gpt-4o-mini-transcribe` không nhanh hơn (TTFB 1.43 s so với 0.99 s) và cũng nghe sai Q2 |
+| LLM | OpenAI `gpt-4.1-mini` | `LLM_TEMPERATURE=0.3`, `LLM_MAX_TOKENS=300` | Có function calling, TTFB 0.55–1.2 s mỗi vòng; nhiệt độ thấp để bám tài liệu. Prompt giới hạn tối đa 3 câu nên 300 token là đủ |
+| TTS | OpenAI `gpt-realtime-2.1-mini`, giọng `marin` | `TTS_SPEED=1.0`, `TTS_INSTRUCTIONS` đọc tiếng Việt giọng ấm | Streaming, TTFB 0.3–0.9 s, đọc rõ số tiền và số tổng đài |
+| VAD / turn-taking | Silero VAD + Smart Turn v3 | `VAD_STOP_SECS=0.2`, `VAD_CONFIDENCE=0.7`, `ALLOW_INTERRUPTIONS=true` | 0.6 s không giảm cắt lời mà còn chậm hơn (mục 4). Giữ barge-in để người dùng hỏi tiếp ngay |
+| Knowledge base | 26 mục, trích từ trung tâm trợ giúp công khai của MoMo | `KB_TOP_K=3`, `KB_MIN_SCORE=0.2` | Retrieval offline 92% (22/24) với ngưỡng mặc định. Heading có thêm từ đồng nghĩa người dùng hay nói (card, hotline, định danh, gắn thẻ) |
 
 ## 3. Grounding và an toàn
 
-TODO: system prompt bắt buộc điều gì; khi nào gọi tool; xử lý `found=false`; cách tránh
-LLM trả lời ngoài tài liệu; thông tin nào không ghi vào log.
+- **System prompt** (`src/voice_agent/prompts.py`): kết quả `search_knowledge` là nguồn sự thật duy
+  nhất. Mọi câu hỏi cần thông tin (kể cả ngày giờ, giá cả, thời tiết) phải gọi tool trước. Cấm dùng
+  kiến thức riêng của model và cấm đoán. Chỉ nói phần có trong kết quả. Tối đa 3 câu, không markdown.
+- **Khi nào không gọi tool:** chỉ với câu thuần xã giao (chào, cảm ơn, tạm biệt, "vâng").
+- **`found=false`** hoặc kết quả không thật sự trả lời câu hỏi: nói "Xin lỗi, mình chưa có thông tin
+  này trong tài liệu." rồi gợi ý hỏi chủ đề khác. Ví dụ "Python là gì?" có `found=true` (vì mục
+  Pipecat có chữ Python) nhưng bot vẫn từ chối đúng.
+- **Lỗi đã gặp và sửa:** ở CP1, prompt gốc cho phép bỏ qua tool với câu "xã giao", và bot bịa "Hôm nay
+  là ngày 26 tháng 4 năm 2024". Đã siết prompt và thêm test `test_system_prompt_forbids_own_knowledge`.
+  Ở CP4, một câu hướng dẫn nghiệp vụ trong `AGENT_PERSONA` ("nhắc gọi tổng đài") làm LLM bỏ qua tool,
+  nên persona giờ chỉ mô tả giọng điệu, không chứa kiến thức.
+- **Mạo danh:** persona nói rõ agent là trợ lý học tập theo FAQ công khai, không phải nhân viên MoMo.
+- **Log:** transcript chỉ ghi văn bản (role, text, thời điểm, cờ interrupted). Không ghi âm thanh và
+  không ghi API key. `logs/` nằm trong `.gitignore`.
 
 ## 4. Thí nghiệm tuning
 
@@ -60,12 +83,20 @@ tool (cấu hình 1 sai 2/5). Latency đo bằng log Pipecat: từ lúc VAD th�
 
 | Tình huống | Hành vi mong muốn | Đã kiểm tra? |
 | --- | --- | --- |
-| Câu hỏi ngoài tài liệu | Từ chối lịch sự, gợi ý chủ đề khác | TODO |
-| STT nghe sai / câu mơ hồ | Hỏi lại một câu ngắn | TODO |
-| Người dùng ngắt lời | TODO | TODO |
-| Provider lỗi 401/429/timeout | TODO | TODO |
-| Người dùng im lặng lâu | TODO | TODO |
+| Câu hỏi ngoài tài liệu | Từ chối lịch sự, gợi ý chủ đề khác | Có: "Giá vàng hôm nay" bị từ chối ở cả 4 cấu hình (`found=false`); "ZaloPay có tốt hơn không", "MoMo cho vay lãi suất" cũng bị từ chối khi thử với LLM thật |
+| STT nghe sai / câu mơ hồ | Hỏi lại một câu ngắn | Có một phần: CP1 STT nghe "Paes lai…" thì bot hỏi lại "Bạn có thể nói rõ hơn không?"; baseline gặp câu rác do tiếng ồn thì bot nói chưa hiểu rõ. Nhưng khi STT nghe ra một câu hợp lệ nhưng sai ý ("bao nhiêu lần" thay vì "bao nhiêu tiền") thì bot không biết để hỏi lại |
+| Người dùng ngắt lời | Bot dừng phát ngay, nghe câu mới (`ALLOW_INTERRUPTIONS=true`) | Có: transcript CP1 và cấu hình 1 có lượt `interrupted: true`, bot dừng và trả lời câu mới. Mặt trái: không đeo tai nghe hoặc có tiếng ồn thì tiếng lạ ("Không.", "Тоді.") cũng ngắt bot |
+| Provider lỗi 401/429/timeout | Phát hiện key sai trước khi chạy; lúc chạy thì Pipecat ghi lỗi vào log | Một phần: `voice-agent check --online` đã xác nhận key hợp lệ trước khi chạy. Chưa thử lỗi 401/429/timeout trong lúc đang hội thoại |
+| Người dùng im lặng lâu | Bot chờ, không tự nói | Chưa kiểm tra. Hiện chưa có xử lý riêng (bài nâng cao D) |
 
 ## 6. Reproducibility
 
-TODO: phiên bản Python, `pipecat-ai`, model, lệnh chạy, phần cứng/mạng khi đo latency.
+- Python 3.12.16 (venv `.venv`), `pipecat-ai` 1.18.0, `openai` 3.68.0, `onnxruntime` 1.32.0.
+- Model: STT `gpt-4o-transcribe`, LLM `gpt-4.1-mini`, TTS `gpt-realtime-2.1-mini` (giọng `marin`).
+  Toàn bộ cấu hình chốt nằm trong `.env.example`.
+- Cài đặt và chạy:
+  `python -m pip install -e ".[dev]"`, `cp .env.example .env` (điền `OPENAI_API_KEY`),
+  `voice-agent check --online`, `voice-agent eval`, `voice-agent run 2>&1 | tee logs/run-<tên>.log`.
+- Máy đo: MacBook Air Apple M4, macOS 26.5.2, Pipecat Playground trên trình duyệt, micro tích hợp
+  của MacBook. Từ cấu hình 2 đo ở chỗ yên tĩnh hơn. Gọi API OpenAI qua Internet, không đo băng thông.
+- Đo ngày 12/12/2026, mỗi cấu hình một phiên, cùng 5 câu nói giống nhau.
