@@ -2,7 +2,7 @@
 
 ## Người nộp
 
-- Họ tên và MSSV (hoặc tên nhóm): Dao Thi Ngoc Anh — 2A202603790 (làm cá nhân)
+- Họ tên và MSSV (hoặc tên nhóm): Đào Thị Ngọc Ánh — 2A202603790 (làm cá nhân)
 - Lớp (L3A / L3B): L3B
 - Domain đã chọn: Câu hỏi thường gặp về Ví MoMo (nguồn: trung tâm trợ giúp công khai momo.vn/hoi-dap)
 
